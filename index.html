@@ -73,10 +73,16 @@
   // fade — длительность кросс-фейда (мс) при ПЕРЕХОДЕ В этот ролик.
   // Все три ролика начинаются и заканчиваются в одной позе (SSIM ≈ 0,96), поэтому 250. Если поза не совпадает — ставьте 400–500.
   var CLIPS = {
-    idle1: { src: 'videos/idle1.mp4', fade: 250 },
-    idle2: { src: 'videos/idle2.mp4', fade: 250 },
+    // safe — «окна безопасного перехода» в приветствие: [от, до, fade_мс] (секунды ролика).
+    // Найдены сравнением кадров (SSIM) осмотра с кадрами начала приветствия на протяжении самого кросс-фейда:
+    //   fade 250 — поза почти совпадает (SSIM ≥ 0,95); fade 400 — поза похожа (SSIM ≈ 0,88–0,95), фейд длиннее.
+    idle1: { src: 'videos/idle1.mp4', fade: 250, safe: [[0, 0.5, 250], [0.5, 0.62, 400], [7.5, 7.88, 400], [13.25, 13.62, 400], [13.62, 15.1, 250]] },
+    idle2: { src: 'videos/idle2.mp4', fade: 250, safe: [[0, 0.29, 250], [5.38, 5.58, 400], [5.58, 6.1, 250]] },
     greet: { src: 'videos/greet.mp4', fade: 250 }
   };
+  var MAX_RATE = 2.2;        // во сколько раз максимум ускоряем осмотр, пока ждём окно перехода
+  var RATE_ACCEL = 4;        // плавный разгон скорости, 1/с
+  var LEAD = 0.04;           // запас на задержку, с
   var IDLE = ['idle1', 'idle2'];
 
   var vA = document.getElementById('vA'), vB = document.getElementById('vB'), vG = document.getElementById('vG');
@@ -119,6 +125,7 @@
   }
   function prepare(el, name) {
     el.pause();
+    el.playbackRate = 1;
     el.muted = (el !== vG);
     if (el.dataset.clip !== name) {
       el.dataset.clip = name;
@@ -131,7 +138,7 @@
     el._ready = p;
     return p;
   }
-  function hide(el) { el.style.transition = 'none'; el.style.opacity = '0'; }
+  function hide(el) { el.style.transition = 'none'; el.style.opacity = '0'; el.playbackRate = 1; }
 
   function otherIdleEl() { return (cur && cur.el === vA) ? vB : vA; }
 
@@ -183,22 +190,45 @@
   }
   setInterval(function () { if (cur) check(); }, 50);   // страховка, когда rAF притормаживает (фоновая вкладка)
 
+  var lastTick = 0;
   function check() {
+    var now = performance.now(), dt = Math.min(0.1, (now - lastTick) / 1000); lastTick = now;
     if (!cur || transitioning) return;
     var el = cur.el, d = el.duration;
     if (!isFinite(d) || d <= 0) return;
+    // приветствие в очереди: ищем ближайшее окно безопасного перехода впереди
+    if (greetPending && cur.name !== 'greet' && seekWindow(dt)) return;
     var remaining = d - el.currentTime;
     var fade = nextFadeMs() / 1000;
     // стартуем следующий за fade (+ небольшой запас) до конца текущего
     if (remaining <= fade + 0.05 || el.ended) transition();
   }
 
-  function transition() {
+  // true — переход на приветствие запущен или идёт разгон к окну; false — окон впереди нет (ждём конца ролика)
+  function seekWindow(dt) {
+    var el = cur.el, t = el.currentTime, regs = CLIPS[cur.name].safe || [], target = null, i;
+    for (i = 0; i < regs.length; i++) {
+      var r = regs[i];
+      if (t <= r[1] - 0.06) { target = r; break; }
+    }
+    if (!target) { el.playbackRate = 1; return false; }
+    var dist = target[0] - t;
+    if (dist <= LEAD) { transition(target[2]); return true; }
+    // ускоряем осмотр, плавно возвращая скорость к 1× перед окном
+    var want = Math.min(MAX_RATE, 1 + dist * 0.8);
+    var rate = Math.min(want, el.playbackRate + RATE_ACCEL * dt);
+    if (want < el.playbackRate) rate = want;
+    el.playbackRate = Math.max(1, rate);
+    return true;
+  }
+
+  function transition(fadeOverride) {
     var next = pickNext();
     if (!next) return;
     transitioning = true;
     var old = cur;
-    var fade = CLIPS[next.name].fade;
+    old.el.playbackRate = 1;
+    var fade = fadeOverride || CLIPS[next.name].fade;
     (next.el._ready || Promise.resolve()).then(function () {
       var el = next.el;
       if (el.dataset.clip !== next.name) { prepare(el, next.name); }
@@ -209,9 +239,10 @@
       el.style.transition = 'opacity ' + fade + 'ms linear';
       el.style.opacity = '1';
       cur = next;
+      if (next.name === 'greet') btn.textContent = 'Поприветствовать';   // приветствие началось (кнопка неактивна до его конца)
       // после завершения фейда убираем старый слой и готовим следующий осмотр
       setTimeout(function () {
-        old.el.pause(); hide(old.el);
+        old.el.pause(); hide(old.el);      // слой осмотра встаёт на паузу после кроссфейда
         transitioning = false;
         if (old.name === 'greet') { btn.textContent = 'Поприветствовать'; btn.disabled = false; }
         prepareNextIdle();
