@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ассистент</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; height: 100%; background: #fff; overflow: hidden; }
+  body { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; font-weight: 200; color: #222; -webkit-tap-highlight-color: transparent; }
+
+  /* Сцена: кадр 9:16 (478x854). Вписывается в экран целиком: на телефоне — во всю ширину/высоту,
+     на ПК — по центру на белом фоне. */
+  #stage {
+    position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    width: min(100vw, calc(100vh * 478 / 854)); width: min(100vw, calc(100dvh * 478 / 854));
+    aspect-ratio: 478 / 854;
+    background: #fff; overflow: hidden;
+    opacity: 0; transition: opacity .8s ease;
+  }
+  #stage.ready { opacity: 1; }
+  /* лёгкое растворение краёв кадра в белый фон страницы */
+  #stage::after {
+    content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 1000;
+    box-shadow: inset 0 0 22px 18px #fff;
+  }
+  #stage video {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    object-fit: cover; background: #fff;
+    opacity: 0; pointer-events: none;
+  }
+
+  #ui {
+    position: fixed; left: 0; right: 0; bottom: max(5vh, env(safe-area-inset-bottom));
+    display: flex; justify-content: center; z-index: 2000;
+  }
+  #greet {
+    appearance: none; -webkit-appearance: none; cursor: pointer;
+    font: inherit; font-size: 15px; font-weight: 300; letter-spacing: .28em; text-transform: uppercase;
+    color: #222; background: rgba(255,255,255,.72);
+    border: 1px solid rgba(0,0,0,.55); border-radius: 0;
+    padding: 14px 34px;
+    -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+    transition: background .25s, color .25s, border-color .25s, opacity .25s, letter-spacing .25s;
+  }
+  #greet:hover:not(:disabled), #greet:focus-visible:not(:disabled) { background: #222; color: #fff; border-color: #222; outline: none; }
+  #greet:disabled { cursor: default; opacity: .45; border-color: rgba(0,0,0,.3); }
+
+  #loader {
+    position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; z-index: 3000;
+    background: #fff; font-size: 12px; letter-spacing: .3em; text-transform: uppercase; color: #777; font-weight: 300;
+    transition: opacity .6s ease;
+  }
+  #loader.done { opacity: 0; pointer-events: none; }
+  #loader .bar { position: absolute; left: 50%; top: calc(50% + 24px); width: 120px; height: 1px; margin-left: -60px; background: #e4e4e4; }
+  #loader .bar i { display: block; height: 1px; width: 0; background: #222; transition: width .2s; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <video id="vA" muted playsinline preload="auto" disablepictureinpicture></video>
+  <video id="vB" muted playsinline preload="auto" disablepictureinpicture></video>
+  <video id="vG" playsinline preload="auto" disablepictureinpicture></video>
+</div>
+<div id="ui"><button id="greet" type="button" disabled>Поприветствовать</button></div>
+<div id="loader"><span id="loaderText">Загрузка</span><div class="bar"><i id="loaderBar"></i></div></div>
+
+<script>
+(function () {
+  'use strict';
+
+  // ---- Настройки ----------------------------------------------------------
+  // fade — длительность кросс-фейда (мс) при ПЕРЕХОДЕ В этот ролик.
+  // Все три ролика начинаются и заканчиваются в одной позе (SSIM ≈ 0,96), поэтому 250. Если поза не совпадает — ставьте 400–500.
+  var CLIPS = {
+    idle1: { src: 'videos/idle1.mp4', fade: 250 },
+    idle2: { src: 'videos/idle2.mp4', fade: 250 },
+    greet: { src: 'videos/greet.mp4', fade: 250 }
+  };
+  var IDLE = ['idle1', 'idle2'];
+
+  var vA = document.getElementById('vA'), vB = document.getElementById('vB'), vG = document.getElementById('vG');
+  var btn = document.getElementById('greet'), stage = document.getElementById('stage');
+  var loader = document.getElementById('loader'), loaderBar = document.getElementById('loaderBar');
+  var blobs = {};            // имя -> blob: URL (или обычный путь, если fetch недоступен)
+
+  // состояние
+  var cur = null;            // { el, name }
+  var nextIdle = null;       // { el, name } подготовленный (на паузе, кадр 0) осмотр
+  var greetPending = false;  // нажата кнопка — приветствие в очереди
+  var transitioning = false;
+  var z = 10;
+
+  function pickIdle() { return IDLE[Math.floor(Math.random() * IDLE.length)]; }
+
+  // ---- Предзагрузка целиком ----------------------------------------------
+  function loadAll() {
+    var names = Object.keys(CLIPS), done = 0;
+    function tick() { done++; loaderBar.style.width = Math.round(done / names.length * 100) + '%'; }
+    return Promise.all(names.map(function (n) {
+      return fetch(CLIPS[n].src).then(function (r) {
+        if (!r.ok) throw new Error(r.status);
+        return r.blob();
+      }).then(function (b) {
+        blobs[n] = URL.createObjectURL(b);
+      }).catch(function () {
+        blobs[n] = CLIPS[n].src;   // запасной вариант (например, file://)
+      }).then(tick);
+    }));
+  }
+
+  // ---- Подготовка элемента: src, пауза на кадре 0 -------------------------
+  function ready(el) {
+    return new Promise(function (res) {
+      if (el.readyState >= 3 && el.currentTime === 0) return res();
+      var h = function () { el.removeEventListener('canplay', h); el.removeEventListener('loadeddata', h); el.removeEventListener('seeked', h); res(); };
+      el.addEventListener('canplay', h); el.addEventListener('loadeddata', h); el.addEventListener('seeked', h);
+    });
+  }
+  function prepare(el, name) {
+    el.pause();
+    el.muted = (el !== vG);
+    if (el.dataset.clip !== name) {
+      el.dataset.clip = name;
+      el.src = blobs[name];
+      el.load();
+    } else {
+      try { el.currentTime = 0; } catch (e) {}
+    }
+    var p = ready(el);
+    el._ready = p;
+    return p;
+  }
+  function hide(el) { el.style.transition = 'none'; el.style.opacity = '0'; }
+
+  function otherIdleEl() { return (cur && cur.el === vA) ? vB : vA; }
+
+  function prepareNextIdle() {
+    var el = otherIdleEl(), name = pickIdle();
+    nextIdle = { el: el, name: name };
+    prepare(el, name);
+  }
+
+  // ---- Запуск первого ролика ----------------------------------------------
+  function start() {
+    var name = pickIdle();
+    prepare(vG, 'greet');
+    prepare(vA, name).then(function () {
+      vA.style.transition = 'none'; vA.style.opacity = '1'; vA.style.zIndex = ++z;
+      cur = { el: vA, name: name };
+      var p = vA.play(); if (p && p.catch) p.catch(function () { armUnlock(); });
+      prepareNextIdle();
+      btn.disabled = false;
+      stage.classList.add('ready');
+      loader.classList.add('done');
+      loop();
+    });
+  }
+
+  // если автоплей запрещён — стартуем по первому касанию
+  function armUnlock() {
+    var f = function () {
+      document.removeEventListener('pointerdown', f);
+      if (cur && cur.el.paused) cur.el.play().catch(function () {});
+    };
+    document.addEventListener('pointerdown', f);
+  }
+
+  // ---- Планировщик стыков --------------------------------------------------
+  function pickNext() {
+    if (greetPending) { greetPending = false; return { el: vG, name: 'greet' }; }
+    return nextIdle;
+  }
+
+  function nextFadeMs() {
+    var n = greetPending ? 'greet' : (nextIdle && nextIdle.name);
+    return n ? CLIPS[n].fade : 300;
+  }
+
+  function loop() {
+    check();
+    requestAnimationFrame(loop);
+  }
+  setInterval(function () { if (cur) check(); }, 50);   // страховка, когда rAF притормаживает (фоновая вкладка)
+
+  function check() {
+    if (!cur || transitioning) return;
+    var el = cur.el, d = el.duration;
+    if (!isFinite(d) || d <= 0) return;
+    var remaining = d - el.currentTime;
+    var fade = nextFadeMs() / 1000;
+    // стартуем следующий за fade (+ небольшой запас) до конца текущего
+    if (remaining <= fade + 0.05 || el.ended) transition();
+  }
+
+  function transition() {
+    var next = pickNext();
+    if (!next) return;
+    transitioning = true;
+    var old = cur;
+    var fade = CLIPS[next.name].fade;
+    (next.el._ready || Promise.resolve()).then(function () {
+      var el = next.el;
+      if (el.dataset.clip !== next.name) { prepare(el, next.name); }
+      el.style.zIndex = ++z;
+      el.style.transition = 'none'; el.style.opacity = '0';
+      void el.offsetWidth;
+      var p = el.play(); if (p && p.catch) p.catch(function () {});
+      el.style.transition = 'opacity ' + fade + 'ms linear';
+      el.style.opacity = '1';
+      cur = next;
+      // после завершения фейда убираем старый слой и готовим следующий осмотр
+      setTimeout(function () {
+        old.el.pause(); hide(old.el);
+        transitioning = false;
+        if (old.name === 'greet') { btn.textContent = 'Поприветствовать'; btn.disabled = false; }
+        prepareNextIdle();
+      }, fade + 60);
+    });
+    // пока играет приветствие или ждём — кнопка занята
+  }
+
+  // ---- Кнопка --------------------------------------------------------------
+  btn.addEventListener('click', function () {
+    if (btn.disabled) return;
+    btn.disabled = true;
+    btn.textContent = 'Подождите…';
+    greetPending = true;
+    // разблокируем звук приветствия в рамках жеста пользователя
+    vG.muted = false; vG.volume = 1;
+    if (cur.el !== vG && vG.paused) {
+      var p = vG.play(); vG.pause();          // «разряжаем» политику автоплея, кадр не успевает смениться
+      if (p && p.catch) p.catch(function () {});
+    }
+  });
+
+  // фоновая вкладка: вернувшись, продолжаем играть
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && cur && cur.el.paused && !cur.el.ended) cur.el.play().catch(function () {});
+  });
+
+  document.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+
+  loadAll().then(start);
+})();
+</script>
+</body>
+</html>
