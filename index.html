@@ -57,6 +57,7 @@
   <video id="vB" muted playsinline preload="auto" disablepictureinpicture></video>
   <video id="vG" playsinline preload="auto" disablepictureinpicture></video>
 </div>
+<audio id="bgm" src="videos/music.mp3" loop preload="auto"></audio>
 <div id="ui"><button id="greet" type="button" disabled>Поприветствовать</button></div>
 <div id="loader"><span id="loaderText">Загрузка</span><div class="bar"><i id="loaderBar"></i></div></div>
 
@@ -268,6 +269,26 @@
   });
 
   document.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+
+
+  // ---- Фоновая музыка (зацикленная) ---------------------------------------
+  // Браузеры не дают включать звук без действия пользователя: пробуем сразу, иначе — с первого касания/клика.
+  var bgm = document.getElementById('bgm');
+  var BGM_VOL = 0.35, BGM_VOL_GREET = 0.12;   // во время речи музыка тише
+  bgm.volume = BGM_VOL;
+  function startBgm() { if (bgm.paused) { var p = bgm.play(); if (p && p.catch) p.catch(function () {}); } }
+  startBgm();
+  ['pointerdown', 'keydown', 'touchstart'].forEach(function (ev) {
+    var f = function () { startBgm(); if (!bgm.paused) document.removeEventListener(ev, f); };
+    document.addEventListener(ev, f);
+  });
+  var duckTarget = BGM_VOL;
+  setInterval(function () {
+    duckTarget = (cur && cur.name === 'greet') ? BGM_VOL_GREET : BGM_VOL;
+    var v = bgm.volume;
+    if (Math.abs(v - duckTarget) > 0.01) bgm.volume = Math.max(0, Math.min(1, v + (duckTarget - v) * 0.2));
+  }, 100);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) startBgm(); });
 
   loadAll().then(start);
 })();
