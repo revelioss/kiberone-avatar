@@ -9,21 +9,16 @@
   html, body { margin: 0; height: 100%; background: #fff; overflow: hidden; }
   body { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; font-weight: 200; color: #222; -webkit-tap-highlight-color: transparent; }
 
-  /* Сцена: кадр 9:16 (478x854). Вписывается в экран целиком: на телефоне — во всю ширину/высоту,
+  /* Сцена: кадр 16:9 (1280x720). Вписывается в экран целиком: на телефоне — во всю ширину/высоту,
      на ПК — по центру на белом фоне. */
   #stage {
     position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
-    width: min(100vw, calc(100vh * 478 / 854)); width: min(100vw, calc(100dvh * 478 / 854));
-    aspect-ratio: 478 / 854;
+    width: min(100vw, calc(100vh * 16 / 9)); width: min(100vw, calc(100dvh * 16 / 9));
+    aspect-ratio: 16 / 9;
     background: #fff; overflow: hidden;
     opacity: 0; transition: opacity .8s ease;
   }
   #stage.ready { opacity: 1; }
-  /* лёгкое растворение краёв кадра в белый фон страницы */
-  #stage::after {
-    content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 1000;
-    box-shadow: inset 0 0 22px 18px #fff;
-  }
   #stage video {
     position: absolute; inset: 0; width: 100%; height: 100%;
     object-fit: cover; background: #fff;
@@ -76,14 +71,15 @@
     // safe — «окна безопасного перехода» в приветствие: [от, до, fade_мс] (секунды ролика).
     // Найдены сравнением кадров (SSIM) осмотра с кадрами начала приветствия на протяжении самого кросс-фейда:
     //   fade 250 — поза почти совпадает (SSIM ≥ 0,95); fade 400 — поза похожа (SSIM ≈ 0,88–0,95), фейд длиннее.
-    idle1: { src: 'videos/idle1.mp4', fade: 250, safe: [[0, 0.5, 250], [0.5, 0.62, 400], [7.5, 7.88, 400], [13.25, 13.62, 400], [13.62, 15.1, 250]] },
-    idle2: { src: 'videos/idle2.mp4', fade: 250, safe: [[0, 0.29, 250], [5.38, 5.58, 400], [5.58, 6.1, 250]] },
-    greet: { src: 'videos/greet.mp4', fade: 250 }
+    idle1: { src: 'videos/idle1.mp4', fade: 150, safe: [] },
+    idle2: { src: 'videos/idle2.mp4', fade: 150, safe: [] },
+    idle3: { src: 'videos/idle3.mp4', fade: 150, safe: [] },
+    greet: { src: 'videos/greet.mp4', fade: 150 }
   };
   var MAX_RATE = 2.2;        // во сколько раз максимум ускоряем осмотр, пока ждём окно перехода
   var RATE_ACCEL = 4;        // плавный разгон скорости, 1/с
   var LEAD = 0.04;           // запас на задержку, с
-  var IDLE = ['idle1', 'idle2'];
+  var IDLE = ['idle1', 'idle2', 'idle3'];
 
   var vA = document.getElementById('vA'), vB = document.getElementById('vB'), vG = document.getElementById('vG');
   var btn = document.getElementById('greet'), stage = document.getElementById('stage');
@@ -232,6 +228,7 @@
     (next.el._ready || Promise.resolve()).then(function () {
       var el = next.el;
       if (el.dataset.clip !== next.name) { prepare(el, next.name); }
+      if (next.name === 'greet' && (el.ended || el.currentTime > 0.05)) { try { el.currentTime = 0; } catch (e) {} }   // повторное приветствие: перематываем в начало
       el.style.zIndex = ++z;
       el.style.transition = 'none'; el.style.opacity = '0';
       void el.offsetWidth;
@@ -244,7 +241,7 @@
       setTimeout(function () {
         old.el.pause(); hide(old.el);      // слой осмотра встаёт на паузу после кроссфейда
         transitioning = false;
-        if (old.name === 'greet') { btn.textContent = 'Поприветствовать'; btn.disabled = false; }
+        if (old.name === 'greet') { prepare(vG, 'greet'); btn.textContent = 'Поприветствовать'; btn.disabled = false; }
         prepareNextIdle();
       }, fade + 60);
     });
