@@ -253,7 +253,7 @@
   // ---- Кнопка --------------------------------------------------------------
   btn.addEventListener('click', function () {
     if (btn.disabled) return;
-    try { var cs = document.getElementById('clickSnd'); cs.currentTime = 0; cs.volume = 1; var cp = cs.play(); if (cp && cp.catch) cp.catch(function () {}); } catch (e) {}   // звук нажатия
+    try { var cs = document.getElementById('clickSnd'); cs.currentTime = 0; cs.volume = 0.3; var cp = cs.play(); if (cp && cp.catch) cp.catch(function () {}); } catch (e) {}   // звук нажатия
     btn.disabled = true;
     btn.textContent = 'Подождите…';
     greetPending = true;
