@@ -276,12 +276,19 @@
   var bgm = document.getElementById('bgm');
   var BGM_VOL = 0.35, BGM_VOL_GREET = 0.12;   // во время речи музыка тише
   bgm.volume = BGM_VOL;
-  function startBgm() { if (bgm.paused) { var p = bgm.play(); if (p && p.catch) p.catch(function () {}); } }
+  var bgmStarting = false;
+  function startBgm() {
+    if (!bgm.paused || bgmStarting) return;
+    bgmStarting = true;
+    var p = bgm.play();
+    if (p && p.then) p.then(function () { bgmStarting = false; unlisten(); }, function () { bgmStarting = false; });
+    else { bgmStarting = false; }
+  }
+  // pointerdown мышью НЕ считается жестом для звука — слушаем click/mouseup/touchend/keydown
+  var UNLOCK_EV = ['click', 'mouseup', 'pointerup', 'touchend', 'keydown'];
+  function unlisten() { UNLOCK_EV.forEach(function (ev) { document.removeEventListener(ev, startBgm, true); }); }
+  UNLOCK_EV.forEach(function (ev) { document.addEventListener(ev, startBgm, true); });
   startBgm();
-  ['pointerdown', 'keydown', 'touchstart'].forEach(function (ev) {
-    var f = function () { startBgm(); if (!bgm.paused) document.removeEventListener(ev, f); };
-    document.addEventListener(ev, f);
-  });
   var duckTarget = BGM_VOL;
   setInterval(function () {
     duckTarget = (cur && cur.name === 'greet') ? BGM_VOL_GREET : BGM_VOL;
