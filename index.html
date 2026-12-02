@@ -57,6 +57,7 @@
   <video id="vB" muted playsinline preload="auto" disablepictureinpicture></video>
   <video id="vG" playsinline preload="auto" disablepictureinpicture></video>
 </div>
+<audio id="clickSnd" src="videos/click.mp3" preload="auto"></audio>
 <audio id="bgm" src="videos/music.mp3" loop preload="auto"></audio>
 <div id="ui"><button id="greet" type="button" disabled>Поприветствовать</button></div>
 <div id="loader"><span id="loaderText">Загрузка</span><div class="bar"><i id="loaderBar"></i></div></div>
@@ -252,6 +253,7 @@
   // ---- Кнопка --------------------------------------------------------------
   btn.addEventListener('click', function () {
     if (btn.disabled) return;
+    try { var cs = document.getElementById('clickSnd'); cs.currentTime = 0; cs.volume = 1; var cp = cs.play(); if (cp && cp.catch) cp.catch(function () {}); } catch (e) {}   // звук нажатия
     btn.disabled = true;
     btn.textContent = 'Подождите…';
     greetPending = true;
